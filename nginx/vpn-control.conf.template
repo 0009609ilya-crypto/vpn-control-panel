@@ -1,0 +1,44 @@
+limit_req_zone $binary_remote_addr zone=vpn_control_login:10m rate=5r/m;
+
+server {
+    listen __PUBLIC_PORT__ ssl;
+    listen [::]:__PUBLIC_PORT__ ssl;
+    server_name __SERVER_NAME__;
+
+    ssl_certificate /etc/vpn-control/tls/fullchain.pem;
+    ssl_certificate_key /etc/vpn-control/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:VPNControlTLS:10m;
+    ssl_session_timeout 1d;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'" always;
+
+    client_max_body_size 2m;
+
+    location = /api/login {
+        limit_req zone=vpn_control_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8787;
+        include /etc/nginx/proxy_params;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location /api/logs {
+        proxy_pass http://127.0.0.1:8787;
+        include /etc/nginx/proxy_params;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        include /etc/nginx/proxy_params;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 90s;
+    }
+}

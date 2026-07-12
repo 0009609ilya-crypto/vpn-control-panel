@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+CONFIG_DIR=/etc/vpn-control
+INSTALL_DIR=/opt/vpn-control
+DATA_DIR=/var/lib/vpn-control
+BACKUP_DIR=/var/backups/vpn-control
+
+[[ ${EUID} -eq 0 ]] || { echo "Run with sudo" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Usage: sudo vpn-controlctl COMMAND
+
+Commands:
+  status                 Show service and HTTP health
+  logs                   Follow application logs
+  restart                Restart VPN Control
+  backup                 Back up app, config and panel data
+  doctor                 Run installation diagnostics
+  password               Change the administrator password
+  tls CERT KEY           Install a certificate and private key
+  config                 Print configuration path and validate JSON
+  uninstall              Remove VPN Control (keeps backups)
+EOF
+}
+
+command="${1:-}"
+case "$command" in
+  status)
+    systemctl status vpn-control.service --no-pager -l || true
+    printf '\nHealth: '
+    curl -fsS http://127.0.0.1:8787/healthz || true
+    printf '\n'
+    ;;
+  logs)
+    journalctl -u vpn-control.service -f
+    ;;
+  restart)
+    systemctl restart vpn-control.service
+    systemctl is-active vpn-control.service
+    ;;
+  backup)
+    mkdir -p "$BACKUP_DIR"
+    stamp="$(date +%Y%m%d_%H%M%S)"
+    archive="$BACKUP_DIR/manual-$stamp.tar.gz"
+    tar -czf "$archive" "$INSTALL_DIR" "$CONFIG_DIR" "$DATA_DIR"
+    chmod 0600 "$archive"
+    echo "$archive"
+    ;;
+  doctor)
+    failures=0
+    check() { if "$@"; then printf '[OK] %s\n' "$*"; else printf '[FAIL] %s\n' "$*"; failures=$((failures+1)); fi; }
+    check test -f "$CONFIG_DIR/config.json"
+    check test -f "$CONFIG_DIR/environment"
+    check test -x "$INSTALL_DIR/venv/bin/uvicorn"
+    check systemctl is-active --quiet vpn-control.service
+    check nginx -t
+    check curl -fsS http://127.0.0.1:8787/healthz
+    python3 -m json.tool "$CONFIG_DIR/config.json" >/dev/null || failures=$((failures+1))
+    ss -lntp | grep -E ':(8787|8443)\b' || true
+    exit "$failures"
+    ;;
+  password)
+    read -r -s -p "New password: " password; printf '\n'
+    read -r -s -p "Repeat password: " repeat; printf '\n'
+    [[ "$password" == "$repeat" ]] || { echo "Passwords do not match" >&2; exit 1; }
+    [[ ${#password} -ge 12 ]] || { echo "Password must contain at least 12 characters" >&2; exit 1; }
+    new_hash="$(PASSWORD="$password" python3 - <<'PY'
+import hashlib, os, secrets
+password=os.environ['PASSWORD'].encode(); iterations=600_000; salt=secrets.token_bytes(16)
+print(f"pbkdf2_sha256${iterations}${salt.hex()}${hashlib.pbkdf2_hmac('sha256',password,salt,iterations).hex()}")
+PY
+)"
+    unset password repeat
+    python3 - "$CONFIG_DIR/environment" "$new_hash" <<'PY'
+from pathlib import Path
+import sys
+path=Path(sys.argv[1]); new_hash=sys.argv[2]
+lines=[line for line in path.read_text().splitlines() if not line.startswith('PANEL_PASSWORD_HASH=')]
+lines.append('PANEL_PASSWORD_HASH='+new_hash)
+path.write_text('\n'.join(lines)+'\n')
+PY
+    chmod 0600 "$CONFIG_DIR/environment"
+    systemctl restart vpn-control.service
+    echo "Password changed; active sessions were closed"
+    ;;
+  tls)
+    cert="${2:-}"; key="${3:-}"
+    [[ -f "$cert" && -f "$key" ]] || { echo "Usage: vpn-controlctl tls CERT KEY" >&2; exit 1; }
+    install -m 0644 "$cert" "$CONFIG_DIR/tls/fullchain.pem"
+    install -m 0600 "$key" "$CONFIG_DIR/tls/privkey.pem"
+    nginx -t
+    systemctl reload nginx
+    echo "TLS certificate installed"
+    ;;
+  config)
+    echo "$CONFIG_DIR/config.json"
+    python3 -m json.tool "$CONFIG_DIR/config.json" >/dev/null
+    echo "Configuration is valid JSON"
+    ;;
+  uninstall)
+    exec /usr/local/lib/vpn-control-uninstall
+    ;;
+  -h|--help|help|'') usage ;;
+  *) echo "Unknown command: $command" >&2; usage; exit 1 ;;
+esac

@@ -1,0 +1,48 @@
+{
+  "product_name": "VPN Control",
+  "server_name": "My VPN Server",
+  "public_host": "vpn.example.com",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8787,
+  "secure_cookies": true,
+  "modules": {
+    "openvpn": true,
+    "wireguard": true,
+    "xray": false,
+    "mtproxy": false,
+    "lampac": false,
+    "telegram_login": false,
+    "client_management": false
+  },
+  "paths": {
+    "openvpn_cert_glob": "/etc/openvpn/easyrsa3/pki/issued/*.crt",
+    "openvpn_status_glob": "/etc/openvpn/server/logs/*.log",
+    "wireguard_configs": [
+      "/etc/wireguard/antizapret.conf",
+      "/etc/wireguard/vpn.conf"
+    ],
+    "client_script": "/root/antizapret/client.sh",
+    "client_config_root": "/root/antizapret/client",
+    "xray_module_path": "/root",
+    "lampac_config": "/opt/lampac/init.conf",
+    "lampac_names": "/var/lib/vpn-control/lampac_names.json",
+    "mtproxy_users": "/etc/mtproto_users.json",
+    "requests_db": "/var/lib/vpn-control/requests.db"
+  },
+  "services": {
+    "Core": "antizapret.service",
+    "OpenVPN": "openvpn-server@antizapret-tcp.service",
+    "WireGuard": "wg-quick@antizapret.service",
+    "XHTTP": "xray.service",
+    "MTProxy": "mtproxy.service",
+    "VPN Control": "vpn-control.service",
+    "Lampac": "lampac.service"
+  },
+  "mtproxy": {
+    "host": "vpn.example.com",
+    "port": 2443
+  },
+  "lampac": {
+    "plugin_url": "https://vpn.example.com:9118/on.js"
+  }
+}
